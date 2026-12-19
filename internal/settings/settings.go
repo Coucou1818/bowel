@@ -158,6 +158,19 @@ type Settings struct {
 	// VPN is turned on.
 	VPNOnDemand bool `json:"vpnOnDemand,omitempty"`
 
+	// Core version manager (machine-local): channel is ""/"bundled",
+	// "managed" (downloaded version CoreVersionID), or "custom"
+	// (CoreCustomPath). CoreVariant picks v1/v2/v3/compatible on amd64.
+	// SmartModel selects the LightGBM model for Smart groups ("none",
+	// "standard", "middle", "large", or "custom" with SmartModelPath).
+	CoreChannel    string `json:"coreChannel,omitempty"`
+	CoreVersionID  string `json:"coreVersionId,omitempty"`
+	CoreCustomPath string `json:"coreCustomPath,omitempty"`
+	CoreVariant    string `json:"coreVariant,omitempty"`
+	SmartModel     string `json:"smartModel,omitempty"`
+	SmartModelPath string `json:"smartModelPath,omitempty"`
+	FullGeoIP      bool   `json:"fullGeoIp,omitempty"`
+
 	// The core's options, the 设置 window's; their keys sit at this level.
 	core.Options
 }
@@ -465,6 +478,9 @@ func (s *Settings) takeMachine(from Settings) {
 	s.VPNExcluded, s.HideFromRecents, s.NoBootStart = from.VPNExcluded, from.HideFromRecents, from.NoBootStart
 	s.NoNotifySpeed = from.NoNotifySpeed
 	s.VPNOnDemand = from.VPNOnDemand
+	s.CoreChannel, s.CoreVersionID, s.CoreCustomPath = from.CoreChannel, from.CoreVersionID, from.CoreCustomPath
+	s.CoreVariant, s.SmartModel, s.SmartModelPath = from.CoreVariant, from.SmartModel, from.SmartModelPath
+	s.FullGeoIP = from.FullGeoIP
 }
 
 // Portable is s as it is exported: the settings of the machine are the

@@ -48,6 +48,8 @@ func groupKindWord(kind string) string {
 		return i18n.T("顺序备用", "Fallback")
 	case "load-balance":
 		return i18n.T("负载均衡", "Load balance")
+	case "smart":
+		return i18n.T("智能选路", "Smart")
 	}
 	return kind
 }
@@ -215,6 +217,21 @@ func (u *UI) importedItem(p *pal, g GroupView, on bool) {
 // groupNowWord is what a group is on, by the name people read. Read in a
 // binding, it follows the nodes.
 func (u *UI) groupNowWord(g GroupView) string {
+	if g.SmartAuto {
+		if g.ActiveNode != "" {
+			if n, ok := u.node(g.ActiveNode); ok {
+				if n.Tested && n.Delay > 0 {
+					return fmt.Sprintf("%s · %d ms", n.Display, n.Delay)
+				}
+				return n.Display
+			}
+			return display(g.ActiveNode)
+		}
+		if g.BestDelay > 0 {
+			return fmt.Sprintf(i18n.T("最快 %s · %d ms", "Best %s · %d ms"), display(g.BestNode), g.BestDelay)
+		}
+		return i18n.T("自动选路", "Auto")
+	}
 	if n, ok := u.node(g.Exit); ok {
 		return n.Display
 	}
@@ -229,14 +246,36 @@ func (u *UI) groupNowWord(g GroupView) string {
 
 func (u *UI) importedGroupDetail(p *pal, g GroupView) {
 	ui.Column().Style(s.Gap(3), s.Padding(2, 0, 12, 0)).Children(func() {
-		ui.Text(g.Name).Style(s.FontSize(textTitle), s.FontWeight(600), s.TextColor(p.ink), s.MaxLines(2))
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(g.Name).Style(s.FontSize(textTitle), s.FontWeight(600), s.TextColor(p.ink), s.MaxLines(2), s.Grow(1), s.Basis(0), s.MinWidth(0))
+			if u.app != nil && (g.Kind == "smart" || g.Kind == "url-test" || g.Kind == "fallback" || g.Kind == "load-balance") {
+				busy := func() bool { return u.pending("testgroup:" + g.Name) }
+				busyButton(p, i18n.T("测速", "Test"), i18n.T("测速中…", "Testing…"), ctlPlain, ctlS, busy).Key("test-group-" + g.Name).OnClick(func() {
+					u.do(func() error { return u.app.testGroupDelay(g.Name) })
+				})
+			}
+		})
 		what := groupKindWord(g.Kind)
+		if g.Kind == "smart" && g.UseLightGBM {
+			what += " · LightGBM"
+		}
 		if g.Rules > 0 {
 			what += fmt.Sprintf(i18n.T(" · %d 条规则指向这里", " · %d rules point here"), g.Rules)
 		} else {
 			what += i18n.T(" · 没有规则直接指向这里", " · no rule points here directly")
 		}
-		if !g.Selectable {
+		if g.Kind == "smart" {
+			if g.TestedCount > 0 {
+				what += fmt.Sprintf(i18n.T(" · 可用 %d/%d", " · %d/%d alive"), g.AliveCount, g.TestedCount)
+			}
+			if g.Fixed != "" {
+				what += i18n.T(" · 已固定", " · pinned")
+			} else if g.ActiveNode != "" {
+				what += i18n.T(" · 当前流量：", " · live: ") + display(g.ActiveNode)
+			} else if g.BestDelay > 0 {
+				what += fmt.Sprintf(i18n.T(" · 最快 %d ms", " · best %d ms"), g.BestDelay)
+			}
+		} else if !g.Selectable {
 			what += i18n.T(" · 由内核自己选择", " · the core chooses by itself")
 		}
 		ui.Text(what).Style(s.FontSize(textMeta), s.TextColor(p.mute))
@@ -270,6 +309,8 @@ func (u *UI) groupMembers(p *pal, g GroupView) {
 			mark := " "
 			if chosen {
 				mark = "✓"
+			} else if g.SmartAuto && g.ActiveNode != "" && (m.Node == g.ActiveNode || member == display(g.ActiveNode)) {
+				mark = "●"
 			}
 			ui.Text(mark).Style(s.FontSize(textMeta), s.FontWeight(600), s.TextColor(p.ink), s.Width(12), s.NoShrink(true))
 			n, isNode := u.nodeNow(m.Node)

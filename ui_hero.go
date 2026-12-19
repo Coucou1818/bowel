@@ -79,6 +79,10 @@ type heroNow struct {
 	impName                string
 	impRules, ruleCount    int
 	direct, auto, locked   bool
+	smartAuto              bool
+	smartBestDelay         int
+	smartBestNode          string
+	smartActiveNode        string
 	choosesExit            bool
 	share, defShare        int // the group's and the default route's percent of today's traffic
 	defDirect              bool
@@ -99,7 +103,7 @@ func (u *UI) heroNow(p *pal, phone bool) heroNow {
 	rid := u.heroRouteFor(phone)
 	r, def := u.route(rid), u.route(routes.Default)
 	n := heroNow{rid: rid, phone: phone, name: r.Name, switching: u.pending("node:" + rid), on: t.On, mode: s.Mode, nodes: len(s.Nodes) > 0, ruleCount: s.RuleCount,
-		direct: r.Direct, auto: r.Auto, locked: r.Locked, choosesExit: routes.ChoosesExit(rid), share: sharePct(r.Share), defShare: sharePct(def.Share), defDirect: def.Direct,
+		direct: r.Direct, auto: r.Auto, locked: r.Locked, smartAuto: r.SmartAuto, smartBestDelay: r.SmartBestDelay, smartBestNode: r.SmartBestNode, smartActiveNode: r.SmartActiveNode, choosesExit: routes.ChoosesExit(rid), share: sharePct(r.Share), defShare: sharePct(def.Share), defDirect: def.Direct,
 		hijacked: t.On && t.System.Wanted && t.System.Status == "hijacked", sysErr: t.On && t.System.Wanted && t.System.Status == "error", sysDetail: t.System.Detail, lock: t.Lock != nil}
 	var ex NodeView
 	n.headline, ex, n.ok, n.bad = u.heroHeadline(rid, phone)
@@ -157,6 +161,8 @@ func (u *UI) heroHeadline(rid string, phone bool) (text string, ex NodeView, ok 
 		text, bad = i18n.T("接管失效", "Takeover lost"), true
 	case ok:
 		text = ex.Display
+	case r.SmartAuto:
+		text = i18n.T("智能选路", "Smart")
 	case len(s.Nodes) == 0 && s.Mode != "direct":
 		text = i18n.T("还没有节点", "No nodes yet")
 	case chosen && r.Direct:

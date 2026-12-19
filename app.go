@@ -63,9 +63,12 @@ type App struct {
 	auto      gwAuto   // the gateway handing out addresses
 	devs      devices  // the devices that use the gateway
 	loc       *locate.Locator
-	http      *http.Client
-	coreBin   string                        // the bundled core
-	tunBin    string                        // the copy TUN runs: setuid, or on Windows started elevated
+	http       *http.Client
+	bundledBin string       // the bundled core shipped with Bowel
+	coreBinMu  sync.RWMutex // guards coreBin when switching cores dynamically
+	coreBin    string       // the active non-TUN core (bundled, managed, or custom)
+	tunBin     string       // the copy TUN runs: setuid, or on Windows started elevated
+	cmgr       coreMgrState // selectable core versions, Smart models, full GeoIP
 	refusals  atomic.Pointer[core.Refusals] // the last config's, nil for an imported one (whyRefused)
 	tunStale  atomic.Bool                   // tunBin is another version than coreBin
 	// tunFault is why the core at tunBin did not start; while it is set
@@ -272,13 +275,14 @@ func newApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	cm.Spawn = func(b string) (core.Process, error) { return spawnTun(b, bin) }
+	var a *App
+	cm.Spawn = func(b string) (core.Process, error) { return spawnTun(b, a.activeCoreBin()) }
 	if tun.AsksEachStart {
-		// Windows makes the copy from the bundled core as it starts it, so
-		// until then the bundled one stands for it.
+		// Windows makes the copy from the active core as it starts it, so
+		// until then the active one stands for it.
 		cm.Source = func(b string) string {
 			if b == tunBin {
-				return bin
+				return a.activeCoreBin()
 			}
 			return b
 		}
@@ -291,14 +295,20 @@ func newApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{
+	a = &App{
 		dataDir: data, settings: st, providers: ps, ruleSets: sets, packs: packs, core: cm,
 		mon:  monitor.New(filepath.Join(data, "stats.json")),
 		loc:  locate.New(filepath.Join(data, "locations.json")),
-		http: &http.Client{Transport: directWhenProxyIsDown(netproxy.Transport())}, coreBin: bin, tunBin: tunBin, probePort: probe,
+		http: &http.Client{Transport: directWhenProxyIsDown(netproxy.Transport())}, bundledBin: bin, coreBin: bin, tunBin: tunBin, probePort: probe,
 		pending: map[string]bool{}, locating: map[string]bool{}, proxies: map[string]mihomo.Proxy{},
 		provNodes: map[string][]string{}, lastNode: map[string]string{}, routeBytes: map[string]int64{},
 		gw: gateway.New(osGateway(), filepath.Join(data, "gateway-before.json")),
+	}
+	a.initCoreMgr(bin)
+	if active := a.activeCoreBin(); active != bin {
+		runActive, activeStale := startBin(st.Get(), active, tunBin, tun.AsksEachStart, tun.Installed, tun.Stale)
+		cm.SetBin(runActive)
+		stale = activeStale
 	}
 	ps.Vet = a.vetUpdate
 	platformSetup(a)
@@ -1718,14 +1728,15 @@ func (a *App) tellTunDevice() {
 // again, with a config built anew (TUN is out of it now).
 func (a *App) leaveTunCore(err error) bool {
 	var se *core.StartError
-	if !errors.As(err, &se) || a.tunBin == a.coreBin || a.core.Bin != a.tunBin {
+	active := a.activeCoreBin()
+	if !errors.As(err, &se) || a.tunBin == active || a.core.Bin != a.tunBin {
 		return false
 	}
 	why := err.Error()
 	a.tunFault.Store(&why)
-	log.Println("tun: its core did not start, running the bundled one:", why)
+	log.Println("tun: its core did not start, running the active non-TUN one:", why)
 	a.core.Stop()
-	a.core.SetBin(a.coreBin)
+	a.core.SetBin(active)
 	return true
 }
 
@@ -1759,7 +1770,7 @@ func (a *App) tunFailed() bool {
 // makes it (tun.Spawn), and that is the only prompt.
 func (a *App) installTun() error {
 	a.tellTunDevice()
-	err := osTun.install(a.coreBin, a.tunBin)
+	err := osTun.install(a.activeCoreBin(), a.tunBin)
 	a.noteTunInstall(err)
 	if err != nil {
 		return err
@@ -1929,6 +1940,10 @@ func appOnly(old, next settings.Settings) bool {
 	next.ToggleShortcut = old.ToggleShortcut
 	next.MCPPolicy = old.MCPPolicy                  // the MCP server's, not the core's
 	next.WebDAVKeepBackups = old.WebDAVKeepBackups  // the WebDAV backup's
+	// Core version manager handles restarts explicitly in app_coremgr.go.
+	next.CoreChannel, next.CoreVersionID, next.CoreCustomPath = old.CoreChannel, old.CoreVersionID, old.CoreCustomPath
+	next.CoreVariant, next.SmartModel, next.SmartModelPath = old.CoreVariant, old.SmartModel, old.SmartModelPath
+	next.FullGeoIP = old.FullGeoIP
 	if routingCoreSame(old.Routing, next.Routing) { // a strategy is a selector's position
 		next.Routing = old.Routing
 	}
@@ -2363,9 +2378,12 @@ func currentNode(px map[string]mihomo.Proxy, r routes.Route) string {
 		n = px[n].Now
 	}
 	for i := 0; i < 16 && px[n].Now != ""; i++ { // an imported group's members may be groups
+		if px[n].Now == mihomo.SmartPlaceholder {
+			return ""
+		}
 		n = px[n].Now
 	}
-	if routes.Internal(r, n) || n == "REJECT" {
+	if n == mihomo.SmartPlaceholder || routes.Internal(r, n) || n == "REJECT" {
 		return ""
 	}
 	return n
@@ -3357,7 +3375,7 @@ func (a *App) snapshot() Snapshot {
 		Settings: s, ConfigPath: a.core.ConfigPath(), OpenAtLogin: openAtLogin, LoginNeedsAdmin: loginAdmin, ClashLinks: a.clash.view(), RuleSets: a.ruleSetViews(s), Packs: a.packViews(s),
 		ControllerTCP: a.core.TCPAddr(),
 		CanUndoImport: a.canUndoImport(),
-		Core:          Core{State: string(cs.State), Version: cs.Version, Memory: a.mon.Now().Memory, Error: cs.Error},
+		Core:          Core{State: string(cs.State), Version: cs.Version, Memory: a.mon.Now().Memory, Error: cs.Error, Channel: s.CoreChannel, ActiveID: s.CoreVersionID, IsSmart: a.isActiveCoreSmart(cs.Version), FullGeoIP: s.FullGeoIP},
 		Routes:        []RouteView{},
 		Nodes:         []NodeView{},
 		Providers:     []ProviderView{},
@@ -3526,7 +3544,21 @@ func (a *App) snapshot() Snapshot {
 		}
 		if !r.Direct {
 			rv.Policy, rv.Auto = r.Policy, r.Policy.Mode == routes.ModeAuto && !r.Follows()
-			rv.Node = a.listedNode(nodeNow(px, r, cs), provNodes)
+			resolved := nodeNow(px, r, cs)
+			if resolved == "" && snap.Imported != nil {
+				if sg, ok := smartRouteGroup(snap.Imported.Groups, routes.Group(r), px); ok {
+					rv.SmartAuto = true
+					rv.SmartActiveNode = sg.ActiveNode
+					rv.SmartBestNode = sg.BestNode
+					rv.SmartBestDelay = sg.BestDelay
+					if sg.ActiveNode != "" {
+						resolved = sg.ActiveNode
+					} else if sg.BestNode != "" {
+						resolved = sg.BestNode
+					}
+				}
+			}
+			rv.Node = a.listedNode(resolved, provNodes)
 			if rv.Node == "DIRECT" {
 				rv.Node = ""
 			}
@@ -3570,7 +3602,17 @@ func (a *App) snapshot() Snapshot {
 
 	// Exit and the user's place.
 	if def := a.route(routes.Default); !def.Direct || def.Policy.Direct && s.Mode == "global" {
-		if n := a.listedNode(nodeNow(px, def, cs), provNodes); n != "" && n != "DIRECT" {
+		exitName := nodeNow(px, def, cs)
+		if exitName == "" && snap.Imported != nil {
+			if sg, ok := smartRouteGroup(snap.Imported.Groups, routes.Group(def), px); ok {
+				if sg.ActiveNode != "" {
+					exitName = sg.ActiveNode
+				} else if sg.BestNode != "" {
+					exitName = sg.BestNode
+				}
+			}
+		}
+		if n := a.listedNode(exitName, provNodes); n != "" && n != "DIRECT" {
 			snap.Exit = &Exit{Node: n, Where: view(n, providerOf(n)).Where}
 		}
 	}

@@ -170,7 +170,7 @@ func (a *App) tunWanted(s settings.Settings) bool {
 // applying the config starts the right one.
 func (a *App) useTunCore(s settings.Settings) {
 	platformUseCore(a, s)
-	if a.tunBin == "" || a.tunBin == a.coreBin || !a.tunWanted(s) || a.core.BinPath() == a.tunBin {
+	if a.tunBin == "" || a.tunBin == a.activeCoreBin() || !a.tunWanted(s) || a.core.BinPath() == a.tunBin {
 		return
 	}
 	log.Println("tun: moving to the installed core, the running one cannot make the device")

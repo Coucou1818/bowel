@@ -153,10 +153,16 @@ type Issue struct {
 }
 
 type Core struct {
-	State   string `json:"state"` // stopped, starting, running, error
-	Version string `json:"version"`
-	Memory  int64  `json:"memory,omitempty"`
-	Error   string `json:"error,omitempty"`
+	State      string `json:"state"` // stopped, starting, running, error
+	Version    string `json:"version"`
+	Memory     int64  `json:"memory,omitempty"`
+	Error      string `json:"error,omitempty"`
+	Channel    string `json:"channel,omitempty"`
+	ActiveID   string `json:"activeId,omitempty"`
+	IsSmart    bool   `json:"isSmart,omitempty"`
+	ModelReady bool   `json:"modelReady,omitempty"`
+	ModelSize  int64  `json:"modelSize,omitempty"`
+	FullGeoIP  bool   `json:"fullGeoIp,omitempty"`
 }
 
 // Entry is one way traffic enters Moho, as it really is.
@@ -306,6 +312,11 @@ type RouteView struct {
 	Node string `json:"node"`
 	// Group is the imported group this route is, "" for Moho's own.
 	Group string `json:"group,omitempty"`
+	// SmartAuto is true when the route points at a Smart group in automatic mode.
+	SmartAuto       bool   `json:"smartAuto,omitempty"`
+	SmartBestDelay  int    `json:"smartBestDelay,omitempty"`
+	SmartBestNode   string `json:"smartBestNode,omitempty"`
+	SmartActiveNode string `json:"smartActiveNode,omitempty"`
 	// Share is the route's part of today's download, 0–1.
 	Share float64 `json:"share"`
 	// Locked is the exit lock: a node, or nothing. Refused says its
@@ -551,8 +562,17 @@ type GroupView struct {
 	// Exit is the node at the end of the chain (a NodeView name), "" for none.
 	Exit string `json:"exit,omitempty"`
 	// Selectable: the user chooses its member. In the other kinds the core does.
-	Selectable bool         `json:"selectable"`
-	Members    []MemberView `json:"members"`
+	Selectable bool `json:"selectable"`
+	// Smart-group status computed from active connections and member delays.
+	SmartAuto   bool         `json:"smartAuto,omitempty"`
+	UseLightGBM bool         `json:"useLightGBM,omitempty"`
+	Fixed       string       `json:"fixed,omitempty"`
+	ActiveNode  string       `json:"activeNode,omitempty"`
+	BestNode    string       `json:"bestNode,omitempty"`
+	BestDelay   int          `json:"bestDelay,omitempty"`
+	AliveCount  int          `json:"aliveCount,omitempty"`
+	TestedCount int          `json:"testedCount,omitempty"`
+	Members     []MemberView `json:"members"`
 }
 
 // MemberView is what a group can point at: a node, a group or a built-in.

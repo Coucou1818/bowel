@@ -204,14 +204,27 @@ func (a *App) importedView(s settings.Settings, im *core.Imported, px map[string
 	}
 	for _, g := range im.Groups {
 		name := core.GroupName(g)
+		kind := core.GroupKind(g)
 		p := px[name]
-		gv := GroupView{Name: name, Kind: core.GroupKind(g), Route: byName[name], Rules: im.RulesTo(name), Now: p.Now, Selectable: core.GroupKind(g) == "select", Members: []MemberView{}}
-		leaf := p.Now
-		for i := 0; i < 16 && px[leaf].Now != ""; i++ {
-			leaf = px[leaf].Now
+		smartAuto := kind == "smart" && p.SmartAuto()
+		gv := GroupView{
+			Name: name, Kind: kind, Route: byName[name], Rules: im.RulesTo(name),
+			Now: p.Now, Selectable: kind == "select" || kind == "smart",
+			SmartAuto: smartAuto, UseLightGBM: p.UseLightGBM, Fixed: p.Fixed,
+			Members: []MemberView{},
 		}
-		if leaf != "DIRECT" && leaf != "REJECT" && leaf != "REJECT-DROP" {
-			gv.Exit = a.listedNode(leaf, provNodes)
+		if !smartAuto {
+			leaf := p.Now
+			for i := 0; i < 16 && px[leaf].Now != ""; i++ {
+				if px[leaf].Now == mihomo.SmartPlaceholder {
+					leaf = ""
+					break
+				}
+				leaf = px[leaf].Now
+			}
+			if leaf != "" && leaf != mihomo.SmartPlaceholder && leaf != "DIRECT" && leaf != "REJECT" && leaf != "REJECT-DROP" {
+				gv.Exit = a.listedNode(leaf, provNodes)
+			}
 		}
 		for _, m := range p.All {
 			mv := MemberView{Name: m, Group: groups[m]}
@@ -220,12 +233,100 @@ func (a *App) importedView(s settings.Settings, im *core.Imported, px map[string
 			}
 			if h := px[m].Results(); len(h) > 0 {
 				mv.Tested, mv.Delay = true, h[len(h)-1].Delay
+			} else if mv.Group {
+				if d, ok := bestGroupMemberDelay(m, px, 0); ok {
+					mv.Tested, mv.Delay = true, d
+				}
+			}
+			if mv.Tested {
+				gv.TestedCount++
+				if mv.Delay > 0 {
+					gv.AliveCount++
+					if gv.BestDelay == 0 || mv.Delay < gv.BestDelay {
+						gv.BestDelay = mv.Delay
+						gv.BestNode = m
+					}
+				}
 			}
 			gv.Members = append(gv.Members, mv)
+		}
+		if smartAuto {
+			if active := a.activeNodeForGroup(name); active != "" {
+				gv.ActiveNode = a.listedNode(active, provNodes)
+				gv.Exit = gv.ActiveNode
+			} else if gv.BestNode != "" {
+				gv.Exit = a.listedNode(gv.BestNode, provNodes)
+			}
 		}
 		v.Groups = append(v.Groups, gv)
 	}
 	return v
+}
+
+// activeNodeForGroup returns the innermost real proxy node observed in active
+// connections passing through group (used for Smart groups whose Now() returns
+// "Smart - Select").
+func (a *App) activeNodeForGroup(group string) string {
+	if a.mon == nil {
+		return ""
+	}
+	for _, c := range a.mon.Conns() {
+		if c.Status != "active" || len(c.Chains) == 0 {
+			continue
+		}
+		if !slices.Contains(c.Chains, group) {
+			continue
+		}
+		leaf := c.Chains[0]
+		if leaf == "" || leaf == group || leaf == mihomo.SmartPlaceholder || leaf == "DIRECT" || leaf == "REJECT" || leaf == "REJECT-DROP" {
+			continue
+		}
+		return leaf
+	}
+	return ""
+}
+
+func bestGroupMemberDelay(group string, px map[string]mihomo.Proxy, depth int) (int, bool) {
+	if depth > 6 {
+		return 0, false
+	}
+	p, ok := px[group]
+	if !ok {
+		return 0, false
+	}
+	best := 0
+	for _, m := range p.All {
+		if h := px[m].Results(); len(h) > 0 {
+			if d := h[len(h)-1].Delay; d > 0 && (best == 0 || d < best) {
+				best = d
+			}
+		} else if len(px[m].All) > 0 {
+			if d, ok := bestGroupMemberDelay(m, px, depth+1); ok && d > 0 && (best == 0 || d < best) {
+				best = d
+			}
+		}
+	}
+	return best, best > 0
+}
+
+// smartRouteGroup follows a route's group chain to find an underlying Smart
+// group in automatic mode ("Smart - Select").
+func smartRouteGroup(groups []GroupView, name string, px map[string]mihomo.Proxy) (GroupView, bool) {
+	cur := name
+	for range 16 {
+		if cur == "" {
+			return GroupView{}, false
+		}
+		if i := slices.IndexFunc(groups, func(g GroupView) bool { return g.Name == cur }); i >= 0 && groups[i].SmartAuto {
+			return groups[i], true
+		}
+		next := px[cur].Now
+		if next == "" || next == cur || next == mihomo.SmartPlaceholder {
+			return GroupView{}, false
+		}
+		cur = next
+	}
+	return GroupView{}, false
 }
 
 // importedIssue is the news line about the routing in use: a config that
@@ -413,8 +514,9 @@ func (a *App) selectMember(group, member string) error {
 	if !ok {
 		return errors.New(i18n.T("没有这个路由组", "No such route group"))
 	}
-	if core.GroupKind(g) != "select" {
-		return fmt.Errorf(i18n.T("「%s」的类型是 %s，由内核自己选择", "%s is of the kind %s: the core chooses by itself"), group, core.GroupKind(g))
+	kind := core.GroupKind(g)
+	if kind != "select" && kind != "smart" {
+		return fmt.Errorf(i18n.T("「%s」的类型是 %s，由内核自己选择", "%s is of the kind %s: the core chooses by itself"), group, kind)
 	}
 	if member == "" {
 		return errors.New(i18n.T("这个路由组需要选一个成员", "This route group needs a member chosen"))
@@ -426,6 +528,23 @@ func (a *App) selectMember(group, member string) error {
 	}
 	a.refresh()
 	return nil
+}
+
+// testGroupDelay runs an on-demand delay test across every member of an
+// imported policy group (particularly useful for Smart groups).
+func (a *App) testGroupDelay(group string) error {
+	testURL := a.settings.Get().TestURL
+	if testURL == "" {
+		testURL = "https://www.gstatic.com/generate_204"
+	}
+	done := a.begin("testgroup:" + group)
+	defer done()
+	err := a.coreCall(15*time.Second, func(ctx context.Context, c *mihomo.Client) error {
+		_, err := c.GroupDelay(ctx, group, testURL, 5*time.Second)
+		return err
+	})
+	a.refresh()
+	return err
 }
 
 // rulesEditable refuses a change to the user's rules while an imported
@@ -445,7 +564,13 @@ func mcpImported(v *ImportedView) map[string]any {
 		for _, m := range g.Members {
 			members = append(members, m.Name)
 		}
-		groups = append(groups, map[string]any{"name": g.Name, "kind": g.Kind, "now": g.Now, "exit": display(g.Exit), "selectable": g.Selectable, "rules": g.Rules, "members": members})
+		groups = append(groups, map[string]any{
+			"name": g.Name, "kind": g.Kind, "now": g.Now, "exit": display(g.Exit),
+			"selectable": g.Selectable, "rules": g.Rules, "members": members,
+			"smartAuto": g.SmartAuto, "useLightGBM": g.UseLightGBM, "fixed": g.Fixed,
+			"activeNode": display(g.ActiveNode), "bestNode": g.BestNode, "bestDelay": g.BestDelay,
+			"aliveCount": g.AliveCount, "testedCount": g.TestedCount,
+		})
 	}
 	unused := v.Unused
 	if unused == nil {

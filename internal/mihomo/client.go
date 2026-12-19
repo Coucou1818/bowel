@@ -139,6 +139,10 @@ func (c *Client) Reload(ctx context.Context, path string) error {
 	return c.do(ctx, http.MethodPut, "/configs?force=true", map[string]string{"path": path}, nil)
 }
 
+// SmartPlaceholder is the literal value vernesong/mihomo returns in `now` for
+// a Smart group when the user has not pinned a specific node.
+const SmartPlaceholder = "Smart - Select"
+
 // Proxy is one entry of GET /proxies: a node or a group.
 type Proxy struct {
 	Name    string    `json:"name"`
@@ -153,9 +157,24 @@ type Proxy struct {
 	// Extra holds the tests of each URL apart; History has every test.
 	Extra map[string]URLTests `json:"extra,omitempty"`
 
+	// Smart-group fields returned by vernesong/mihomo.
+	Fixed       string `json:"fixed,omitempty"`
+	UseLightGBM bool   `json:"useLightGBM,omitempty"`
+	CollectData bool   `json:"collectData,omitempty"`
+	PreferASN   bool   `json:"preferASN,omitempty"`
+
 	// DialerProxy is the proxy or group a node reaches its server through,
 	// "" when it dials by itself.
 	DialerProxy string `json:"dialer-proxy,omitempty"`
+}
+
+// IsSmart reports whether p is a Smart policy group from vernesong/mihomo.
+func (p Proxy) IsSmart() bool { return strings.EqualFold(p.Type, "smart") }
+
+// SmartAuto reports whether p is a Smart group selecting nodes automatically
+// rather than pinned to a specific member.
+func (p Proxy) SmartAuto() bool {
+	return p.IsSmart() && p.Fixed == "" && (p.Now == "" || p.Now == SmartPlaceholder)
 }
 
 type History struct {

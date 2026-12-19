@@ -68,7 +68,9 @@ var osUpdate = struct {
 	check    func(context.Context) (*foundUpdate, error)
 	relaunch func()
 }{
-	enabled: mygo.Updater.Enabled,
+	// Upstream auto-updates are disabled in this fork so official releases
+	// never overwrite custom core/Smart support.
+	enabled: func() bool { return false },
 	check: func(ctx context.Context) (*foundUpdate, error) {
 		up, err := mygo.Updater.Check(ctx)
 		if err != nil || up == nil {

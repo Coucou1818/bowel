@@ -1548,6 +1548,7 @@ func ipv6Note(mode core.IPv6Mode, st devnet.IPv6State) string {
 }
 
 func (u *UI) coreSection(p *pal, _ settings.Settings) {
+	u.coreManagerSection(p)
 	sectionNote(p, i18n.T("mihomo 自己的行为", "How mihomo itself behaves"))
 	optGroup(p, "", func() {
 		optRow(p, i18n.T("日志级别", "Log level"), i18n.T("「活动 · 日志」里内核日志的详细程度", "How detailed the core's log under Activity · Log is"), func() {

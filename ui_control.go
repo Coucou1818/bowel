@@ -447,6 +447,9 @@ func (u *UI) policyShort(r RouteView) string {
 			return i18n.T("直连", "Direct")
 		}
 		if !u.importedChooses(r.ID) {
+			if r.SmartAuto {
+				return i18n.T("智能", "Smart")
+			}
 			return i18n.T("自动", "Auto") // url-test, fallback, load-balance
 		}
 		return i18n.T("选定", "Chosen")
@@ -912,6 +915,14 @@ func (u *UI) flowDeck(p *pal, now *ui.Memo[heroNow]) {
 				direct()
 			case !n.nodes:
 				say(i18n.T("添加提供商后，这里显示正在用的节点", "Once you add a provider, the node in use shows here"), p.ink2)
+			case n.smartAuto:
+				if n.smartActiveNode != "" {
+					say(i18n.T("智能选路 · 当前活跃：", "Smart · live: ")+display(n.smartActiveNode), p.ink2)
+				} else if n.smartBestDelay > 0 {
+					say(fmt.Sprintf(i18n.T("智能选路 · 最快 %s · %d ms", "Smart · best %s · %d ms"), display(n.smartBestNode), n.smartBestDelay), p.ink2)
+				} else {
+					say(i18n.T("智能选路 · 按流量动态选节点", "Smart · picking nodes per connection"), p.ink2)
+				}
 			case n.locked:
 				say(i18n.T("没有可用节点，连接已断开，不改为直接连接", "No usable node: connections are cut, not sent direct"), p.signal)
 			default:

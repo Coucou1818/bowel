@@ -23,6 +23,7 @@ var machineKeys = []string{
 	"mcpPolicy", "tailnet", "toggleShortcut", "skinStill", "largeText", "nearby",
 	"webdavKeepBackups", "lightweight",
 	"vpnExcluded", "hideFromRecents", "noBootStart", "noNotifySpeed", "vpnOnDemand",
+	"coreChannel", "coreVersionId", "coreCustomPath", "coreVariant", "smartModel", "smartModelPath", "fullGeoIp",
 }
 
 // portableKeys are the settings that travel. A new setting belongs in one

@@ -9,10 +9,6 @@
   "optionalUrlSchemes": [
     "clash"
   ],
-  "updates": {
-    "publicKey": "swwtdEhMxc+h4Tt910EY87sEMQu3Oe3I+ZFScLiu4dE=",
-    "github": "21stware/bowel"
-  },
   "linux": {
     "comment": "A desktop client for mihomo",
     "webview": false
