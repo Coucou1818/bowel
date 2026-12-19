@@ -1,0 +1,69 @@
+name: Build Windows
+
+on:
+  push:
+    branches:
+      - main
+      - feat/core-manager-smart
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-amd64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Apply fork.patch (one-shot commit to branch if present)
+        if: hashFiles('fork.patch') != ''
+        id: patch
+        run: |
+          git apply --check fork.patch
+          git apply fork.patch
+          git rm fork.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git status --porcelain | grep -q .; then
+            git add -A
+            git commit -m "feat: apply core manager, Smart group delay, and disable upstream auto-update"
+            git push origin "HEAD:${{ github.head_ref || github.ref_name }}" || echo "WARN: push skipped (check repo Actions write permissions); continuing build with applied patch"
+          fi
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Run unit tests for core manager, settings, mihomo, and smart groups
+        run: |
+          go test -v ./internal/coremgr/... ./internal/settings/... ./internal/mihomo/... ./internal/nowindow/...
+          go test -v -run 'TestSmart|TestCurrentNodeNeverReturnsSmartPlaceholder|TestCheckUpdate|TestChangelogHasThisVersion|TestImportedPageShowsTheGroups' .
+
+      - name: Install NSIS, for the Windows installer
+        run: ./scripts/apt-install.sh nsis
+
+      - name: Fetch the bundled mihomo core and geo data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOOS: windows
+          GOARCH: amd64
+        run: ./scripts/fetch-core.sh
+
+      - name: Build Bowel (windows/amd64)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go tool mygo build -platform windows/amd64 .
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: bowel-windows-amd64
+          if-no-files-found: error
+          path: |
+            build/windows-amd64/bowel-setup-*.exe
+            build/windows-amd64/bowel-*-windows-*.tar.gz
+            build/windows-amd64/install.ps1
